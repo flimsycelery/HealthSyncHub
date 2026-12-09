@@ -349,7 +349,7 @@ def _set_session_cookie(response: Response, token: str) -> None:
         max_age=int(MAX_SESSION_AGE.total_seconds()),
         httponly=True,
         secure=_secure_cookie_enabled(),
-        samesite="strict",
+        samesite="none",
         path="/",
     )
 
