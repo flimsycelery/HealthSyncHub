@@ -149,7 +149,6 @@ GitHub Actions runs the Python tests and dashboard build on pushes and pull requ
 - Tanvi Pushparaj
 - Harshithaa R
 - Gajula Rushika
-- Sonika Sugarkar
 
 ## License
 
