@@ -15,10 +15,15 @@ from api.routers import (
     patients,
     conflicts,
     reliability,
-    audit
+    audit,
+    intake,
+    follow_ups
 )
 from api.routers.auth import auth_store_ready, init_auth_store
 from api.services.audit_store import audit_store_ready, init_audit_store
+from api.services.follow_up_store import init_follow_up_store
+from api.services.intake_store import init_intake_store
+from api.services.reliability_store import init_reliability_store
 
 
 def validate_runtime_config() -> None:
@@ -83,6 +88,9 @@ async def lifespan(app: FastAPI):
     validate_runtime_config()
     init_auth_store()
     init_audit_store()
+    init_intake_store()
+    init_reliability_store()
+    init_follow_up_store()
     yield
 
 
@@ -144,6 +152,14 @@ app.include_router(
 
 app.include_router(
     audit.router
+)
+
+app.include_router(
+    intake.router
+)
+
+app.include_router(
+    follow_ups.router
 )
 
 

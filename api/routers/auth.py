@@ -315,6 +315,33 @@ def require_roles(*roles: str):
     return check_role
 
 
+def get_user_record(email: str) -> dict | None:
+    """Return an existing account by e-mail without exposing credentials."""
+    normalized = str(email or "").strip().lower()
+    if not normalized:
+        return None
+    with _database() as connection:
+        row = connection.execute(
+            "SELECT email, name, role FROM users WHERE email = ?",
+            (normalized,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_user_records(roles: tuple[str, ...]) -> list[dict]:
+    """List accounts in the requested roles for assignment pickers."""
+    allowed = tuple(role for role in roles if role in ROLES)
+    if not allowed:
+        return []
+    placeholders = ", ".join("?" for _ in allowed)
+    with _database() as connection:
+        rows = connection.execute(
+            f"SELECT email, name, role FROM users WHERE role IN ({placeholders}) ORDER BY name, email",
+            allowed,
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,

@@ -7,6 +7,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from api.services import follow_up_service
 from api.services.audit_store import decode_manual_overrides, read_audit_log, resolved_patient_ids
 from api.services.data_loader import FEATURES, CONFLICTS, RELIABILITY, RESOLVED
 from api.services.conflict_services import DOMAIN_VALUE_FIELDS
@@ -355,6 +356,17 @@ def data_quality_queue(
 @router.get("/districts")
 def patient_districts():
     return sorted(FEATURES["district"].dropna().astype(str).unique().tolist())
+
+
+@router.get("/{patient_id}/follow-ups")
+def patient_follow_ups(
+    patient_id: str,
+    user: dict = Depends(require_roles("admin", "clinician", "analyst", "chw")),
+):
+    try:
+        return follow_up_service.patient_tasks(user, patient_id)
+    except follow_up_service.FollowUpValidation as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/{patient_id}")

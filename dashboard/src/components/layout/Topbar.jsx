@@ -4,8 +4,11 @@ import api from "../../api/client";
 const PAGE_TITLES = {
   dashboard:   "Supervisor Dashboard",
   conflicts:   "Conflict Queue",
+  "district-map": "District Conflict Map",
   patients:    "All Patients",
+  "follow-ups": "Patient Follow-ups",
   "data-quality": "Data Quality Review",
+  intake:      "New Patient Intake",
   reliability: "Source Reliability",
   analytics:   "Analytics Engine",
   audit:       "Audit Trail",

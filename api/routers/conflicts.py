@@ -12,6 +12,8 @@ from fastapi.responses import StreamingResponse
 
 from api.services.data_loader import CONFLICTS, FEATURES, RESOLVED
 from api.services.conflict_services import get_patient_conflict
+from api.services.district_map import aggregate_district_map
+from api.services.district_reference import canonical_district
 from api.services.risk_assessment import OVERRIDE_FEATURE_FIELDS, assess_final_record
 from api.services.audit_store import (
     append_resolution,
@@ -96,6 +98,13 @@ def humanise_conflicts(raw: str) -> str:
 def enrich_row(row: dict) -> dict:
     row["conflict_label"] = humanise_conflicts(row.get("conflict_types", ""))
     return row
+
+
+def _filter_district(frame: pd.DataFrame, district: Optional[str]) -> pd.DataFrame:
+    if not district:
+        return frame
+    target = canonical_district(district)
+    return frame[frame["district"].map(canonical_district) == target]
 
 
 def json_safe(value):
@@ -212,8 +221,7 @@ def review_queue(
         for column in ("name", "patient_id", "district", "village"):
             mask |= df[column].astype(str).str.lower().str.contains(term, na=False)
         df = df[mask]
-    if district:
-        df = df[df["district"].astype(str).str.lower() == district.strip().lower()]
+    df = _filter_district(df, district)
     if conflict_type:
         df = df[df["conflict_types"].astype(str).str.contains(conflict_type, na=False)]
 
@@ -240,8 +248,7 @@ def export_conflicts(
         for column in ("patient_id", "name", "district", "village"):
             mask |= df[column].astype(str).str.lower().str.contains(term, na=False)
         df = df[mask]
-    if district:
-        df = df[df["district"].astype(str).str.lower() == district.strip().lower()]
+    df = _filter_district(df, district)
     if conflict_type:
         df = df[df["conflict_types"].astype(str).str.contains(conflict_type, na=False)]
     output = io.StringIO()
@@ -284,8 +291,7 @@ def all_conflicts(
         )
         df = df[mask]
 
-    if district:
-        df = df[df["district"].str.lower() == district.strip().lower()]
+    df = _filter_district(df, district)
 
     if conflict_type:
         df = df[df["conflict_types"].str.contains(conflict_type, na=False)]
@@ -312,6 +318,11 @@ def all_conflicts(
 def list_districts():
     """All unique districts — for filter dropdown."""
     return sorted(CONFLICTS["district"].dropna().unique().tolist())
+
+
+@router.get("/district-map")
+def conflict_district_map():
+    return aggregate_district_map(CONFLICTS, resolved_patient_ids())
 
 
 @router.get("/conflict-types")
