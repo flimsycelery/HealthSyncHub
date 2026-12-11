@@ -406,7 +406,7 @@ function ConflictModal({ item, onClose, canResolve, onResolved }) {
   );
 }
 
-export default function Conflicts({ canResolve = false, canExport = false, onQueueChanged = () => Promise.resolve() }) {
+export default function Conflicts({ canResolve = false, canExport = false, onQueueChanged = () => Promise.resolve(), initialDistrict = "" }) {
   const [records,    setRecords]    = useState([]);
   const [total,      setTotal]      = useState(0);
   const [loading,    setLoading]    = useState(true);
@@ -418,7 +418,7 @@ export default function Conflicts({ canResolve = false, canExport = false, onQue
 
   // Filter state
   const [search,       setSearch]       = useState("");
-  const [district,     setDistrict]     = useState("");
+  const [district,     setDistrict]     = useState(initialDistrict || "");
   const [conflictType, setConflictType] = useState("");
   const [hasConflict,  setHasConflict]  = useState("true"); // default: show conflicts only
   const [highRiskOnly, setHighRiskOnly] = useState(false);
@@ -446,6 +446,13 @@ export default function Conflicts({ canResolve = false, canExport = false, onQue
   }, [search, district, conflictType, hasConflict, highRiskOnly, page]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  useEffect(() => {
+    if (initialDistrict) {
+      setDistrict(initialDistrict);
+      setPage(1);
+    }
+  }, [initialDistrict]);
 
   useEffect(() => {
     api.get("/conflicts/districts").then(r => setDistricts(r.data)).catch(() => {});

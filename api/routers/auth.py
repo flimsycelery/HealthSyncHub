@@ -13,6 +13,9 @@ from typing import Iterator
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+COOKIE_SECURE_ENABLED = os.getenv("AUTH_COOKIE_SECURE", "true").lower() == "true"
+COOKIE_SAMESITE = "none" if COOKIE_SECURE_ENABLED else "lax"
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 ROLES = ("admin", "clinician", "analyst", "chw")
@@ -315,14 +318,41 @@ def require_roles(*roles: str):
     return check_role
 
 
+def get_user_record(email: str) -> dict | None:
+    """Return an existing account by e-mail without exposing credentials."""
+    normalized = str(email or "").strip().lower()
+    if not normalized:
+        return None
+    with _database() as connection:
+        row = connection.execute(
+            "SELECT email, name, role FROM users WHERE email = ?",
+            (normalized,),
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_user_records(roles: tuple[str, ...]) -> list[dict]:
+    """List accounts in the requested roles for assignment pickers."""
+    allowed = tuple(role for role in roles if role in ROLES)
+    if not allowed:
+        return []
+    placeholders = ", ".join("?" for _ in allowed)
+    with _database() as connection:
+        rows = connection.execute(
+            f"SELECT email, name, role FROM users WHERE role IN ({placeholders}) ORDER BY name, email",
+            allowed,
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,
         max_age=int(MAX_SESSION_AGE.total_seconds()),
         httponly=True,
-        secure=_secure_cookie_enabled(),
-        samesite="strict",
+        secure=COOKIE_SECURE_ENABLED,
+samesite=COOKIE_SAMESITE,
         path="/",
     )
 
@@ -453,7 +483,7 @@ def logout_user(request: Request, response: Response):
         key=SESSION_COOKIE,
         httponly=True,
         secure=_secure_cookie_enabled(),
-        samesite="strict",
+        samesite="none",
         path="/",
     )
     return {"message": "Logged out successfully"}
@@ -576,7 +606,7 @@ def change_password(
         key=SESSION_COOKIE,
         httponly=True,
         secure=_secure_cookie_enabled(),
-        samesite="strict",
+        samesite="none",
         path="/",
     )
     return {"message": "Password changed. Sign in again to continue."}

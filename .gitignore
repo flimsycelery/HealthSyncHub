@@ -36,5 +36,6 @@ __pycache__/
 *.pyc
 data/auth.sqlite3
 data/auth.sqlite3-*
+data/intake/
 .next/
 node_modules/

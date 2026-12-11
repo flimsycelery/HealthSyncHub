@@ -10,21 +10,25 @@ import Analytics from "./pages/AnalyticsPage";
 import Audit from "./pages/Audit";
 import AdminPage from "./pages/AdminPage";
 import DataQualityPage from "./pages/DataQualityPage";
+import IntakePage from "./pages/IntakePage";
+import FollowUpsPage from "./pages/FollowUpsPage";
+import DistrictMapPage from "./pages/DistrictMapPage";
 import api from "./api/client";
 import { formatDateTime } from "./utils/formatDate";
 
 const SIDEBAR_W = 260;
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const ROLE_PAGES = {
-  admin: ["dashboard", "conflicts", "patients", "data-quality", "reliability", "analytics", "audit", "admin"],
-  clinician: ["dashboard", "conflicts", "patients", "data-quality", "reliability", "analytics", "audit"],
-  analyst: ["dashboard", "conflicts", "patients", "data-quality", "reliability", "analytics", "audit"],
-  chw: ["dashboard", "conflicts", "patients"],
+  admin: ["dashboard", "conflicts", "district-map", "patients", "follow-ups", "data-quality", "intake", "reliability", "analytics", "audit", "admin"],
+  clinician: ["dashboard", "conflicts", "district-map", "patients", "follow-ups", "data-quality", "intake", "reliability", "analytics", "audit"],
+  analyst: ["dashboard", "conflicts", "district-map", "patients", "follow-ups", "data-quality", "intake", "reliability", "analytics", "audit"],
+  chw: ["dashboard", "conflicts", "patients", "follow-ups"],
 };
 
 function App() {
   const [page, setPage]             = useState("dashboard");
   const [sidebarOpen, setSidebar]   = useState(true);
+  const [conflictDistrict, setConflictDistrict] = useState("");
   const [conflictCount, setCount]   = useState(null);
   const [patientSummary, setSummary] = useState(null);
   const [workload, setWorkload] = useState(null);
@@ -151,10 +155,17 @@ function App() {
         canResolve={["admin", "clinician"].includes(user.role)}
         canExport={["admin", "clinician", "analyst"].includes(user.role)}
         onQueueChanged={refreshDashboardData}
+        initialDistrict={conflictDistrict}
       />;
+      case "district-map": return <DistrictMapPage onOpenDistrict={district => {
+        setConflictDistrict(district);
+        setPage("conflicts");
+      }} />;
       case "patients":    return <Patients canExport={["admin", "clinician", "analyst"].includes(user.role)} />;
+      case "follow-ups":  return <FollowUpsPage user={user} />;
       case "data-quality": return <DataQualityPage onOpenConflicts={() => setPage("conflicts")} />;
-      case "reliability": return <Reliability />;
+      case "intake":      return <IntakePage canUpload={["admin", "clinician"].includes(user.role)} />;
+      case "reliability": return <Reliability canRecompute={user.role === "admin"} />;
       case "analytics":   return <Analytics />;
       case "audit":       return <Audit />;
       case "admin":       return <AdminPage />;

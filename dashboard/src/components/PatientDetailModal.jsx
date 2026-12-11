@@ -53,6 +53,7 @@ function display(value) {
 
 export default function PatientDetailModal({ patientId, onClose }) {
   const [patient, setPatient] = useState(null);
+  const [followUps, setFollowUps] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -60,6 +61,9 @@ export default function PatientDetailModal({ patientId, onClose }) {
     api.get(`/patients/${encodeURIComponent(patientId)}`)
       .then(response => { if (active) setPatient(response.data); })
       .catch(() => { if (active) setError("Patient details could not be loaded."); });
+    api.get(`/patients/${encodeURIComponent(patientId)}/follow-ups`)
+      .then(response => { if (active) setFollowUps(response.data.tasks || []); })
+      .catch(() => {});
     const closeOnEscape = event => {
       if (event.key === "Escape") onClose();
     };
@@ -184,6 +188,28 @@ export default function PatientDetailModal({ patientId, onClose }) {
                   </li>
                 ))}
               </ol>
+            </section>
+
+            <section style={{ padding: 16, borderRadius: 10, background: "#111c2c" }}>
+              <h3 style={{ fontSize: 14, marginBottom: 5 }}>Follow-up tasks</h3>
+              <p style={{ color: "#94a3b8", fontSize: 11, lineHeight: 1.5, marginBottom: 10 }}>
+                Persistent tasks and their current status. Use the Follow-ups page to create or update tasks.
+              </p>
+              {followUps.length === 0 && <p style={{ color: "#94a3b8", fontSize: 13 }}>No follow-up tasks recorded.</p>}
+              {followUps.map(task => (
+                <article key={task.task_id} style={{
+                  padding: "9px 0", borderTop: "1px solid rgba(255,255,255,0.08)", fontSize: 12,
+                }}>
+                  <strong style={{ color: task.overdue ? "#fca5a5" : "#cbd5e1" }}>
+                    {task.status.replaceAll("_", " ")}
+                    {task.overdue ? " · overdue" : ""}
+                  </strong>
+                  <p style={{ color: "#94a3b8", marginTop: 3 }}>
+                    Due {formatDate(task.due_date)} · {task.assigned_to} · {task.priority}
+                  </p>
+                  {task.reason && <p style={{ color: "#c4b5fd", marginTop: 3 }}>{task.reason}</p>}
+                </article>
+              ))}
             </section>
           </div>
         )}
