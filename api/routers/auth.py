@@ -13,6 +13,9 @@ from typing import Iterator
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+COOKIE_SECURE_ENABLED = os.getenv("AUTH_COOKIE_SECURE", "true").lower() == "true"
+COOKIE_SAMESITE = "none" if COOKIE_SECURE_ENABLED else "lax"
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 ROLES = ("admin", "clinician", "analyst", "chw")
@@ -348,8 +351,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
         value=token,
         max_age=int(MAX_SESSION_AGE.total_seconds()),
         httponly=True,
-        secure=_secure_cookie_enabled(),
-        samesite="none",
+        secure=COOKIE_SECURE_ENABLED,
+samesite=COOKIE_SAMESITE,
         path="/",
     )
 
@@ -480,7 +483,7 @@ def logout_user(request: Request, response: Response):
         key=SESSION_COOKIE,
         httponly=True,
         secure=_secure_cookie_enabled(),
-        samesite="strict",
+        samesite="none",
         path="/",
     )
     return {"message": "Logged out successfully"}
@@ -603,7 +606,7 @@ def change_password(
         key=SESSION_COOKIE,
         httponly=True,
         secure=_secure_cookie_enabled(),
-        samesite="strict",
+        samesite="none",
         path="/",
     )
     return {"message": "Password changed. Sign in again to continue."}
