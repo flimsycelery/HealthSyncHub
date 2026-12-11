@@ -1,5 +1,5 @@
-from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,10 +22,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUDIT_DATABASE_PATH", str(tmp_path / "auth.sqlite3"))
     monkeypatch.setenv("AUTH_BOOTSTRAP_EMAIL", ADMIN_EMAIL)
     monkeypatch.setenv("AUTH_BOOTSTRAP_PASSWORD", ADMIN_PASSWORD)
-    monkeypatch.setenv("AUTH_COOKIE_SECURE", "false")
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", "true")
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setattr(audit_store, "AUDIT_LOG", Path(tmp_path / "audit.csv"))
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="https://testserver") as test_client:
         yield test_client
 
 
@@ -53,12 +53,16 @@ def test_login_sets_http_only_cookie_and_rejects_bad_password(client):
     response = sign_in(client)
     assert response.status_code == 200
     assert response.json()["user"]["role"] == "admin"
-    cookie = response.headers["set-cookie"].lower()
-    assert "httponly" in cookie
-    assert "samesite=strict" in cookie
+    cookie_attributes = {
+        attribute.strip().lower()
+        for attribute in response.headers["set-cookie"].split(";")[1:]
+    }
+    assert {"httponly", "samesite=none", "secure"} <= cookie_attributes
     assert "access_token" not in response.json()
 
-    assert client.get("/auth/me").json()["email"] == ADMIN_EMAIL
+    me = client.get("/auth/me")
+    assert me.status_code == 200
+    assert me.json()["email"] == ADMIN_EMAIL
     assert client.get("/patients/summary").status_code == 200
     assert client.get("/health/live").json() == {"status": "ok"}
     ready = client.get("/health/ready").json()
@@ -155,19 +159,23 @@ def test_logout_and_admin_password_reset_revoke_sessions(client):
     )
     assert created.status_code == 201
 
-    with TestClient(app) as clinician_client:
+    with TestClient(app, base_url="https://testserver") as clinician_client:
         assert sign_in(
             clinician_client, "clinician@example.gov", "StrongClinicianPass123!"
         ).status_code == 200
+        assert clinician_client.get("/auth/me").status_code == 200
+
         reset = client.put(
             "/auth/users/clinician@example.gov/password",
             json={"new_password": "NewClinicianPass123!"},
         )
         assert reset.status_code == 200
         assert clinician_client.get("/auth/me").status_code == 401
+
         assert sign_in(
             clinician_client, "clinician@example.gov", "NewClinicianPass123!"
         ).status_code == 200
+        assert clinician_client.get("/auth/me").status_code == 200
         clinician_client.post("/auth/logout")
         assert clinician_client.get("/auth/me").status_code == 401
 
@@ -192,32 +200,27 @@ def test_role_permissions_match_staff_roles(client):
         )
         assert response.status_code == 201
 
-    with TestClient(app) as clinician_client:
-        assert (
-            sign_in(
-                clinician_client, "clinician@example.gov", "StrongRolePass123!"
-            ).status_code
-            == 200
-        )
-        assert (
-            clinician_client.post(
-                "/conflicts/resolve/not-a-patient",
-                json={
-                    "decision": "accept_bayesian",
-                    "reason": "No actual conflict is present.",
-                },
-            ).status_code
-            == 404
-        )
+    with TestClient(app, base_url="https://testserver") as clinician_client:
+        assert sign_in(
+            clinician_client, "clinician@example.gov", "StrongRolePass123!"
+        ).status_code == 200
+        assert clinician_client.post(
+            "/conflicts/resolve/not-a-patient",
+            json={
+                "decision": "accept_bayesian",
+                "reason": "No actual conflict is present.",
+            },
+        ).status_code == 404
 
-    with TestClient(app) as chw_client:
-        assert (
-            sign_in(chw_client, "chw@example.gov", "StrongRolePass123!").status_code
-            == 200
-        )
+    with TestClient(app, base_url="https://testserver") as chw_client:
+        assert sign_in(
+            chw_client, "chw@example.gov", "StrongRolePass123!"
+        ).status_code == 200
         assert chw_client.get("/patients/summary").status_code == 200
         assert chw_client.get("/audit/stats").status_code == 403
-        assert chw_client.post("/conflicts/resolve/not-a-patient", json={}).status_code == 403
+        assert chw_client.post(
+            "/conflicts/resolve/not-a-patient", json={}
+        ).status_code == 403
 
 
 def test_review_queue_records_manual_decision_and_audit_reason(client):
@@ -233,18 +236,26 @@ def test_review_queue_records_manual_decision_and_audit_reason(client):
     assert queue.status_code == 200
     assert patient_id in {row["patient_id"] for row in queue.json()["records"]}
     resolved_row = RESOLVED[RESOLVED["patient_id"].astype(str) == patient_id]
-    if not resolved_row.empty and resolved_row.iloc[0]["haemoglobin_gdl"] == resolved_row.iloc[0]["haemoglobin_gdl"]:
+    if (
+        not resolved_row.empty
+        and resolved_row.iloc[0]["haemoglobin_gdl"] == resolved_row.iloc[0]["haemoglobin_gdl"]
+    ):
         detail_before_override = client.get(f"/conflicts/{patient_id}").json()
-        assert detail_before_override["resolved_values"]["haemoglobin_gdl"] == resolved_row.iloc[0]["haemoglobin_gdl"]
+        expected_haemoglobin = resolved_row.iloc[0]["haemoglobin_gdl"]
+        assert detail_before_override["resolved_values"]["haemoglobin_gdl"] == expected_haemoglobin
         haemoglobin_conflict = next(
             field for field in detail_before_override["conflicting_values"]
             if field["field"] == "haemoglobin_gdl"
         )
-        assert haemoglobin_conflict["dataset_value"] == resolved_row.iloc[0]["haemoglobin_gdl"]
+        assert haemoglobin_conflict["dataset_value"] == expected_haemoglobin
 
     missing_reason = client.post(
         f"/conflicts/resolve/{patient_id}",
-        json={"decision": "manual_override", "reason": "checked", "overrides": {"haemoglobin": 11.2}},
+        json={
+            "decision": "manual_override",
+            "reason": "checked",
+            "overrides": {"haemoglobin": 11.2},
+        },
     )
     assert missing_reason.status_code == 422
 
@@ -332,8 +343,9 @@ def test_user_can_change_own_password(client):
     assert sign_in(client, password="NewStrongAdminPass123!").status_code == 200
 
 
-def test_idle_session_expires(client, tmp_path, monkeypatch):
+def test_idle_session_expires(client, tmp_path):
     assert sign_in(client).status_code == 200
+    assert client.get("/auth/me").status_code == 200
     database_path = tmp_path / "auth.sqlite3"
     expired = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     with sqlite3.connect(database_path) as connection:
@@ -364,7 +376,10 @@ def test_patient_detail_notifications_quality_and_analytics_endpoints(client):
 
     breakdown = client.get("/conflicts/breakdown")
     assert breakdown.status_code == 200
-    assert sum(item["count"] for item in breakdown.json()["by_field_count"]) == breakdown.json()["active_conflicts"]
+    assert (
+        sum(item["count"] for item in breakdown.json()["by_field_count"])
+        == breakdown.json()["active_conflicts"]
+    )
     assert client.get("/conflicts/count").json()["count"] == breakdown.json()["active_conflicts"]
     assert breakdown.json()["by_district"]
     assert breakdown.json()["by_conflict_type"]
@@ -499,12 +514,16 @@ def test_sensitive_exports_are_role_protected(client):
     assert client.get("/patients/export.csv").status_code == 200
     assert client.get("/audit/export.csv").status_code == 200
 
-    client.post("/auth/users", json={
-        "email": "chw@example.gov",
-        "password": "StrongRolePass123!",
-        "name": "Community Worker",
-        "role": "chw",
-    })
+    created = client.post(
+        "/auth/users",
+        json={
+            "email": "chw@example.gov",
+            "password": "StrongRolePass123!",
+            "name": "Community Worker",
+            "role": "chw",
+        },
+    )
+    assert created.status_code == 201
     client.post("/auth/logout")
     assert sign_in(client, "chw@example.gov", "StrongRolePass123!").status_code == 200
     assert client.get("/patients/export.csv").status_code == 403
@@ -514,35 +533,43 @@ def test_sensitive_exports_are_role_protected(client):
 
 def test_admin_role_changes_are_audited_and_revoke_sessions(client):
     assert sign_in(client).status_code == 200
-    assert client.post("/auth/users", json={
-        "email": "clinician@example.gov",
-        "password": "StrongClinicianPass123!",
-        "name": "Clinical Reviewer",
-        "role": "clinician",
-    }).status_code == 201
-    with TestClient(app) as clinician_client:
+    assert client.post(
+        "/auth/users",
+        json={
+            "email": "clinician@example.gov",
+            "password": "StrongClinicianPass123!",
+            "name": "Clinical Reviewer",
+            "role": "clinician",
+        },
+    ).status_code == 201
+
+    with TestClient(app, base_url="https://testserver") as clinician_client:
         assert sign_in(
             clinician_client, "clinician@example.gov", "StrongClinicianPass123!"
         ).status_code == 200
-        changed = client.put("/auth/users/clinician@example.gov", json={
-            "name": "Data Reviewer",
-            "role": "analyst",
-        })
+        assert clinician_client.get("/auth/me").status_code == 200
+
+        changed = client.put(
+            "/auth/users/clinician@example.gov",
+            json={"name": "Data Reviewer", "role": "analyst"},
+        )
         assert changed.status_code == 200
         assert clinician_client.get("/auth/me").status_code == 401
+
     events = client.get("/auth/admin-audit").json()
     assert any(event["action"] == "updated_user" for event in events)
-    assert client.put("/auth/users/admin@example.gov", json={
-        "name": "System Administrator",
-        "role": "analyst",
-    }).status_code == 400
+    assert client.put(
+        "/auth/users/admin@example.gov",
+        json={"name": "System Administrator", "role": "analyst"},
+    ).status_code == 400
 
 
 def test_legacy_audit_csv_is_imported_once(client, tmp_path, monkeypatch):
     legacy_csv = tmp_path / "legacy-audit.csv"
     legacy_csv.write_text(
         "patient_id,name,district,conflict_types,resolution_method,resolved_by,resolved_at\n"
-        "LEGACY01,Example Patient,Demo District,haemoglobin_conflict,Bayesian Accepted,Legacy Reviewer,2026-01-02T03:04:05Z\n",
+        "LEGACY01,Example Patient,Demo District,haemoglobin_conflict,"
+        "Bayesian Accepted,Legacy Reviewer,2026-01-02T03:04:05Z\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(audit_store, "AUDIT_LOG", legacy_csv)
@@ -551,7 +578,9 @@ def test_legacy_audit_csv_is_imported_once(client, tmp_path, monkeypatch):
     audit_store.init_audit_store()
     records = audit_store.read_audit_log()
     assert len(records[records["patient_id"] == "LEGACY01"]) == 1
-    assert records.loc[records["patient_id"] == "LEGACY01", "manual_overrides"].iloc[0] == "{}"
+    assert records.loc[
+        records["patient_id"] == "LEGACY01", "manual_overrides"
+    ].iloc[0] == "{}"
 
 
 def test_concurrent_review_writes_are_transactionally_unique(client):
